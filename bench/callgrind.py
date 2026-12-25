@@ -34,25 +34,28 @@ def parse_annotate(path: str, inclusive: bool = False, limit: int = 10) -> list[
         "--threshold=99",
         path,
     ]
-    out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True)
     funcs = []
-    # Match lines like:  1,234,567 (12.34%)  file:function_name [/path/to/bin]
-    pat = re.compile(r"^\s*([0-9,]+)\s+\(\s*([0-9.]+)%\)\s+(.+)$")
-    in_body = False
-    for line in out.splitlines():
-        if "PROGRAM TOTALS" in line:
-            in_body = True
-            continue
-        if not in_body:
-            continue
-        m = pat.match(line)
-        if m:
-            ir = int(m.group(1).replace(",", ""))
-            pct = float(m.group(2))
-            label = m.group(3).strip()
-            funcs.append({"ir": ir, "pct": pct, "fn": label})
-            if len(funcs) >= limit:
-                break
+    try:
+        out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, text=True)
+        # Match lines like:  1,234,567 (12.34%)  file:function_name [/path/to/bin]
+        pat = re.compile(r"^\s*([0-9,]+)\s+\(\s*([0-9.]+)%\)\s+(.+)$")
+        in_body = False
+        for line in out.splitlines():
+            if "PROGRAM TOTALS" in line:
+                in_body = True
+                continue
+            if not in_body:
+                continue
+            m = pat.match(line)
+            if m:
+                ir = int(m.group(1).replace(",", ""))
+                pct = float(m.group(2))
+                label = m.group(3).strip()
+                funcs.append({"ir": ir, "pct": pct, "fn": label})
+                if len(funcs) >= limit:
+                    break
+    except Exception:
+        funcs = []
     if not funcs and not inclusive:
         funcs = parse_raw_self_ir(path, limit)
     return funcs
@@ -141,7 +144,7 @@ def main():
             cmd = [
                 "valgrind",
                 "--tool=callgrind",
-                "--instr-atstart=no",
+                "--collect-atstart=no",
                 "--toggle-collect=*measured_read_*",
                 f"--callgrind-out-file={cg_out}",
                 args.bin,
@@ -155,9 +158,15 @@ def main():
             total_bytes, msgs, fold_sum = parse_once_stdout(proc.stdout)
             total_ir = parse_callgrind_summary(cg_out)
             if total_ir == 0:
+                syms = ""
+                try:
+                    nm = subprocess.check_output(["nm", "-C", args.bin], text=True, stderr=subprocess.DEVNULL)
+                    syms = "\n".join([ln for ln in nm.splitlines() if "measured_read_" in ln][:10])
+                except Exception:
+                    pass
                 raise RuntimeError(
                     f"callgrind collected 0 Ir for {row}|{shape}|{who}! "
-                    f"toggle-collect did not match.\nstderr:\n{proc.stderr}"
+                    f"toggle-collect did not match.\nmatched nm symbols:\n{syms}\nstderr:\n{proc.stderr}"
                 )
             top_self = parse_annotate(cg_out, inclusive=False, limit=10)
             top_incl = parse_annotate(cg_out, inclusive=True, limit=10)

@@ -187,7 +187,10 @@ def collect_machine_info(build_label: str, slot: str):
     interesting = [
         "sse2", "sse4_2", "avx", "avx2", "bmi1", "bmi2", "popcnt", "pclmulqdq",
         "avx512f", "avx512bw", "avx512cd", "avx512dq", "avx512vl",
-        "avx512vbmi", "avx512vbmi2", "avx512bitalg", "avx512vpopcntdq",
+        "avx512vbmi", "avx512_vbmi2", "avx512vbmi2",
+        "avx512_bitalg", "avx512bitalg",
+        "avx512_vpopcntdq", "avx512vpopcntdq",
+        "avx512_vnni", "avx512vnni",
         "gfni", "vpclmulqdq",
         "asimd", "neon", "pmull", "sve", "sve2", "crc32", "dotprod",
     ]

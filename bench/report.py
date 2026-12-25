@@ -184,27 +184,44 @@ def generate_report(raw_dir: str, out_md: str, questions_out: str | None = None)
     if not slower_strict:
         lines.append("No cell has `jsonspan` slower than `serde_json` by more than 3% median.")
     else:
+        by_pair = defaultdict(list)
+        for item in slower_strict:
+            by_pair[(item[3], item[4])].append(item)
+
         lines.append(
-            f"**{len(slower_strict)} job-cells** have `jsonspan` slower than `serde_json` (> 3% median). "
-            "Each is listed below with the top five self-cost functions from Callgrind:"
+            f"**{len(by_pair)} `(row, shape)` pairs** ({len(slower_strict)} job-cells total) have `jsonspan` "
+            "slower than `serde_json` (> 3% median). Summary by `(row, shape)` with worst ratio per CPU "
+            "and top five self-cost Callgrind functions:"
         )
         lines.append("")
-        lines.append("| CPU | Build | Slot | Row | Shape | Bytes | jsonspan ns | serde_json ns | Ratio | Top 5 Callgrind functions (self Ir%) |")
-        lines.append("|---|---|---|---|---|---:|---:|---:|---:|---|")
-        for cpu_tag, build, slot, row, shape, js, sd, ratio, top5 in slower_strict:
-            fn_str = "; ".join(f"`{f['fn']}` ({f['pct']:.1f}%)" for f in top5) if top5 else "(no callgrind match)"
+        lines.append("| Row | Shape | Bytes | Slower on (CPU / build / ratio range) | Top 5 Callgrind functions x86-64 (default) | Top 5 Callgrind functions ARM64 (default) |")
+        lines.append("|---|---|---:|---|---|---|")
+        cg_x86 = find_matching_callgrind(callgrinds, "x86_64", "default")
+        cg_arm = find_matching_callgrind(callgrinds, "aarch64", "default")
+        for (row, shape), items in sorted(by_pair.items(), key=lambda kv: (rows_vs_serde.index(kv[0][0]), SHAPE_ORDER.index(kv[0][1]))):
+            b_msg = items[0][5]["bytes_per_msg"]
+            by_cb = defaultdict(list)
+            for cpu_tag, build, slot, _, _, _, _, ratio, _ in items:
+                by_cb[(cpu_tag, build)].append(ratio)
+            where = "; ".join(
+                f"{c} `{b}`: {min(rs):.2f}x" if len(rs) == 1 else f"{c} `{b}`: {min(rs):.2f}–{max(rs):.2f}x ({len(rs)})"
+                for (c, b), rs in sorted(by_cb.items())
+            )
+            def fmt_top5(cg):
+                if not cg:
+                    return "-"
+                cgc = lookup_cell(cg["cells"], row, shape, "jsonspan")
+                if not cgc:
+                    return "-"
+                return "; ".join(f"`{f['fn']}` ({f['pct']:.1f}%)" for f in cgc.get("top_self", [])[:5])
             lines.append(
-                f"| {cpu_tag} | {build} | {slot} | `{row}` | `{shape}` | {js['bytes_per_msg']:.0f} | "
-                f"{js['median_ns']:.1f} | {sd['median_ns']:.1f} | **{ratio:.2f}x** | {fn_str} |"
+                f"| `{row}` | `{shape}` | {b_msg:.0f} | {where} | {fmt_top5(cg_x86)} | {fmt_top5(cg_arm)} |"
             )
     if slower_tie:
         lines.append("")
         lines.append(
             f"_Note: {len(slower_tie)} additional job-cells had `1.00x < jsonspan/serde_json <= 1.03x` "
-            "(counted as equal under the 3% rule):_ "
-            + ", ".join(
-                f"{b}/{sl} `{r}`/`{sh}` ({ra:.3f}x)" for _, b, sl, r, sh, _, _, ra in slower_tie[:20]
-            )
+            "(counted as equal under the 3% rule)._"
         )
     lines.append("")
 
