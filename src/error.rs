@@ -115,3 +115,6 @@ impl fmt::Display for ErrorKind {
     })
   }
 }
+
+#[cfg(test)]
+mod tests;
