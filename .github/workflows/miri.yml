@@ -1,0 +1,57 @@
+name: Miri
+
+# Interprets the tests on machines that no runner has. The crate has no `unsafe`, so this is not a
+# search for undefined behaviour, which `memspan` makes for its own. It is for the shapes of a
+# machine: a `usize` of 32 bits, where an offset is not what it is on 64, and the highest byte first,
+# where a word that is read in the wrong order gives another text.
+#
+# It is slow, so it has a workflow of its own, and `ci.yml` has its verdict without it. `release.yml`
+# asks for both.
+#
+# `-Dwarnings` is not set, unlike in `ci.yml`: this is a nightly compiler, whose lints change under
+# code that does not.
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'LICENSE-*'
+  pull_request:
+    paths-ignore:
+      - 'LICENSE-*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  miri:
+    name: miri (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-gnu
+          - i686-unknown-linux-gnu
+          - s390x-unknown-linux-gnu
+    runs-on: ubuntu-latest
+    env:
+      MIRIFLAGS: -Zmiri-strict-provenance
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust (nightly, with Miri)
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri,rust-src --no-self-update
+          rustup default nightly
+          cargo miri setup --target ${{ matrix.target }}
+      - name: cargo miri test
+        run: cargo miri test --target ${{ matrix.target }} --all-features

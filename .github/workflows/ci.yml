@@ -1,0 +1,232 @@
+name: CI
+
+# The checks that a merge waits for. Every job runs on Linux, on x86-64 or on arm64, so that the
+# verdict is there in minutes. Miri is slow and has a workflow of its own, `miri.yml`.
+#
+# No job has a `needs:`, so no failure delays the verdict of another job.
+
+on:
+  push:
+    branches:
+      - main
+    # Not `**.md`: README.md is the front page of the documentation, and its examples are tests.
+    paths-ignore:
+      - 'LICENSE-*'
+  pull_request:
+    paths-ignore:
+      - 'LICENSE-*'
+  workflow_dispatch:
+  # A weekly run of code that has not changed shows what a new compiler has to say about it.
+  schedule: [cron: "0 2 */7 * *"]
+
+concurrency:
+  # One run for each branch, that of its tip. On `main` every commit has its own.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -Dwarnings
+  RUST_BACKTRACE: 1
+
+jobs:
+  rustfmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable && rustup component add rustfmt
+      - name: cargo fmt --all -- --check
+        run: cargo fmt --all -- --check
+
+  # Both processors, because `memspan` hands each of them other code.
+  clippy:
+    name: clippy (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - name: cargo hack clippy --feature-powerset --all-targets
+        run: cargo hack clippy --feature-powerset --all-targets --keep-going -- -D warnings
+      - name: cargo clippy -p no-panic-shims
+        run: cargo clippy -p no-panic-shims --all-targets --all-features -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Install cargo-hack
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-hack
+      - name: cargo hack build --feature-powerset
+        run: cargo hack build --feature-powerset --keep-going
+      # With `debug_assertions` and with checks for an overflow.
+      - name: cargo hack test --feature-powerset
+        run: cargo hack test --feature-powerset --keep-going
+      # What users run: without them.
+      - name: cargo test --release --all-features
+        run: cargo test --release --all-features
+
+  # A build for the host does not show that a crate is `no_std`, because `std` is there to be linked.
+  # The two bare-metal targets have none, and no allocator either.
+  #
+  # The other targets stand for what a processor can be: 32 and 64 bits, the lowest byte first or the
+  # highest, with and without vectors. A library needs no linker, so one job builds them all.
+  targets:
+    name: targets
+    runs-on: ubuntu-latest
+    env:
+      BARE_METAL: thumbv6m-none-eabi thumbv7em-none-eabihf x86_64-unknown-none
+      TARGETS: >-
+        aarch64-apple-darwin
+        aarch64-linux-android
+        aarch64-unknown-linux-musl
+        i686-pc-windows-msvc
+        i686-unknown-linux-gnu
+        powerpc64-unknown-linux-gnu
+        riscv64gc-unknown-linux-gnu
+        s390x-unknown-linux-gnu
+        wasm32-unknown-unknown
+        wasm32-wasip1
+        x86_64-apple-darwin
+        x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: |
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add $BARE_METAL $TARGETS
+      - name: Without std
+        run: |
+          for target in $BARE_METAL; do
+            echo "== $target"
+            cargo build --target "$target" --no-default-features
+          done
+      - name: With everything
+        run: |
+          for target in $TARGETS; do
+            echo "== $target"
+            cargo build --target "$target" --all-features
+          done
+      - name: WebAssembly with its vectors
+        env:
+          RUSTFLAGS: -Dwarnings -Ctarget-feature=+simd128
+        run: cargo build --target wasm32-unknown-unknown --all-features
+
+  # The oldest compiler that `Cargo.toml` promises. All other jobs have the newest one.
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Rust that Cargo.toml names
+        run: |
+          version=$(sed -nE 's/^rust-version *= *"([0-9]+\.[0-9]+(\.[0-9]+)?)".*/\1/p' Cargo.toml)
+          [ -n "$version" ] || { echo "::error::Cargo.toml has no rust-version"; exit 1; }
+          rustup toolchain install "$version" --profile minimal --no-self-update
+          rustup default "$version"
+          # Not the newest one by mistake.
+          rustc --version | tee /dev/stderr | grep -qE "^rustc ${version//./\\.}(\.| )"
+      - name: cargo check, with std and without
+        run: |
+          cargo check --no-default-features
+          cargo check --all-features
+
+  doc:
+    name: doc
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: cargo doc --all-features --no-deps
+        run: cargo doc --all-features --no-deps
+      # Only here a link shows that goes from something that is always there to something that is not.
+      - name: cargo doc --no-default-features --no-deps
+        run: cargo doc --no-default-features --no-deps
+      # As docs.rs builds it: `doc(cfg)` is only read with `--cfg docsrs`, and only by a nightly.
+      - name: Install Rust (nightly)
+        run: rustup toolchain install nightly --profile minimal --no-self-update
+      - name: cargo +nightly doc --all-features --no-deps, with --cfg docsrs
+        env:
+          RUSTDOCFLAGS: --cfg docsrs -D warnings
+        run: cargo +nightly doc --all-features --no-deps
+
+  # The promise that nothing panics, judged by the linker: a function in which a panic is left after
+  # optimization refers to a symbol that nobody defines. A clean link says nothing about a function
+  # that the linker never saw, so `ci/no_panic_shims.py` also looks for each one in the binary, and a
+  # function that does panic must fail to link.
+  no-panic:
+    name: no-panic (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      # First the check itself: one that cannot fail says nothing.
+      - name: ci/no_panic_shims.py --selftest
+        run: python3 ci/no_panic_shims.py --selftest
+      - name: Every shim links, runs, and is in the binary
+        if: ${{ !cancelled() }}
+        run: python3 ci/no_panic_shims.py
+      - name: The same with fat LTO
+        if: ${{ !cancelled() }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: fat
+        run: python3 ci/no_panic_shims.py
+      # Held to its reason and not to its exit code: a typo fails too, and proves nothing.
+      - name: The shim that panics does not link (MUST FAIL)
+        if: ${{ !cancelled() }}
+        run: >-
+          bash ci/must_fail.sh "the link of the shim that panics"
+          'ERROR[no-panic]: detected panic in function `shim_lie`'
+          -- cargo build --release -p no-panic-shims --features lie
+
+  # `cargo publish --dry-run` builds the packaged copy, which is another tree than this one.
+  package:
+    name: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: cargo publish --dry-run
+        run: cargo publish --dry-run
+      # First the check itself: one that cannot fail says nothing.
+      - name: ci/changelog.sh
+        run: |
+          bash ci/changelog.sh selftest
+          bash ci/changelog.sh check
