@@ -34,10 +34,12 @@ jobs:
         run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
       - name: Run Section 2.3 exhaustive and 2M random checks
         run: |
+          set -o pipefail
           mkdir -p /tmp/check-out
           cargo test --manifest-path bench/Cargo.toml --release --test part2_checks -- --nocapture | tee /tmp/check-out/part2-checks-x86.txt
       - name: Build and verify --check (all shapes and hostile fixtures, current + SSE2)
         run: |
+          set -o pipefail
           cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
           ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-x86-current.txt
           ./bench/target/release/jsonspan-bench --check --tier sse2 --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-x86-sse2.txt
@@ -101,10 +103,12 @@ jobs:
         run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
       - name: Run Section 2.3 exhaustive and 2M random checks
         run: |
+          set -o pipefail
           mkdir -p /tmp/check-out
           cargo test --manifest-path bench/Cargo.toml --release --test part2_checks -- --nocapture | tee /tmp/check-out/part2-checks-arm.txt
       - name: Build and verify --check (all shapes and hostile fixtures)
         run: |
+          set -o pipefail
           cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
           ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-arm-current.txt
       - name: Verify 4 planted defects each compile and fail tests
@@ -159,6 +163,7 @@ jobs:
         run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
       - name: Verify correctness (default)
         run: |
+          set -o pipefail
           mkdir -p /tmp/bench-out
           ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
       - name: Run Part 2 benchmarks (default)
@@ -177,7 +182,9 @@ jobs:
           RUSTFLAGS: -C target-cpu=native
         run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench --target-dir bench/target-native
       - name: Verify correctness (native)
-        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
+        run: |
+          set -o pipefail
+          ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
       - name: Run Part 2 benchmarks (native)
         run: >-
           python3 bench/run.py
@@ -218,6 +225,7 @@ jobs:
         run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
       - name: Verify correctness (default)
         run: |
+          set -o pipefail
           mkdir -p /tmp/bench-out
           ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-default.txt
       - name: Run Part 2 benchmarks (default)
@@ -236,7 +244,9 @@ jobs:
           RUSTFLAGS: -C target-cpu=native
         run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench --target-dir bench/target-native
       - name: Verify correctness (native)
-        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
+        run: |
+          set -o pipefail
+          ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
       - name: Run Part 2 benchmarks (native)
         run: >-
           python3 bench/run.py

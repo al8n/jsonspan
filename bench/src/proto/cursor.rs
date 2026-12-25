@@ -504,11 +504,12 @@ impl<'a, M: Mode> Cursor<'a, M> {
   #[inline]
   pub fn leave(&mut self) -> Result<(), Error> {
     if self.depth > 0 {
-      let behind = match inline::close(self.bytes(), self.at) {
+      let bytes = self.bytes();
+      let behind = match inline::close(bytes, self.at) {
         Some(behind) => behind,
         None => {
           let most = self.limits.depth() - self.depth + 1;
-          masks::close_by_masks(&mut self.mode, self.bytes(), self.at, 1, most)?
+          masks::close_by_masks(&mut self.mode, bytes, self.at, 1, most)?
         }
       };
       self.settle(behind);
@@ -519,15 +520,16 @@ impl<'a, M: Mode> Cursor<'a, M> {
 
   #[inline]
   pub fn finish(&mut self) -> Result<(), Error> {
+    let bytes = self.bytes();
     let (mut at, mut left) = (self.at, self.depth);
     while left > 0
-      && let Some(behind) = inline::close(self.bytes(), at)
+      && let Some(behind) = inline::close(bytes, at)
     {
       at = behind;
       left -= 1;
     }
     if left > 0 {
-      at = masks::close_by_masks(&mut self.mode, self.bytes(), at, left, self.limits.depth())?;
+      at = masks::close_by_masks(&mut self.mode, bytes, at, left, self.limits.depth())?;
     }
     self.settle(at);
     self.depth = 0;
