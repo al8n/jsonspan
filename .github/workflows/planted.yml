@@ -1,0 +1,32 @@
+name: Planted defects
+
+# A test that has never failed says little. `ci/planted.py` changes one line of the sources at a time,
+# and the tests have to find it.
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'ci/planted.py'
+      - '.github/workflows/planted.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  planted:
+    name: planted defects
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: The tests find each one
+        run: python3 ci/planted.py
