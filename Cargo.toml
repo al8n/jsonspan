@@ -1,0 +1,37 @@
+[package]
+name = "jsonspan"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+repository = "https://github.com/al8n/jsonspan"
+homepage = "https://github.com/al8n/jsonspan"
+documentation = "https://docs.rs/jsonspan"
+description = "Strict JSON over spans of the text: a cursor that lends what it reads, and a writer into the caller's bytes. no_std, without allocations and without unsafe"
+license = "MIT OR Apache-2.0"
+readme = "README.md"
+keywords = ["json", "parser", "simd", "zero-copy", "no_std"]
+categories = ["parsing", "encoding", "no-std", "no-std::no-alloc"]
+exclude = ["/.github/", "/ci/", "/no-panic-shims/"]
+
+# The crate itself never needs the standard library. `std` lets `memspan` ask the processor for its
+# vector instructions when the program runs; without it, a build uses what its target promises.
+# There is no `alloc`, because nothing here allocates.
+[features]
+default = ["std"]
+std = ["memspan/std"]
+
+[dependencies]
+memspan = { version = "0.2.1", default-features = false }
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+single_use_lifetimes = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(docsrs)'] }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+# Never published: the functions that must not panic, for the linker to judge.
+[workspace]
+members = ["no-panic-shims"]

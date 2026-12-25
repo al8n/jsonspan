@@ -1,0 +1,15 @@
+[package]
+name = "no-panic-shims"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Proof by the linker that no function of jsonspan panics. Never published."
+
+[features]
+# MUST NOT LINK in a release build: adds `shim_lie`, which panics. Without it nobody would know
+# whether the links of the other shims say anything; `ci.yml` requires the failure.
+lie = []
+
+[dependencies]
+jsonspan = { path = ".." }
+no-panic = "0.1"
