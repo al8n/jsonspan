@@ -995,9 +995,141 @@ def generate_all(out_dir: str, seed: int = 7, self_test: bool = False):
     return meta
 
 
+def _fill_piece(open_: str, piece: str, sep: str, close: str, target_size: int) -> str:
+    n = max((target_size - len(open_) - len(close) + len(sep)) // (len(piece) + len(sep)), 1)
+    return open_ + sep.join([piece] * n) + close
+
+
+def _gen_mixed_small(r: random.Random, target_size: int) -> str:
+    tokens = ["0", '""', "[]", "{}", '"a"', r'"\n"', "[0]", '{"a":0}']
+    parts = []
+    size = 2  # '[' and ']'
+    while size < target_size:
+        tok = r.choice(tokens)
+        add = len(tok) + (1 if parts else 0)
+        if parts and size + add > target_size + 8:
+            break
+        parts.append(tok)
+        size += add
+    return "[" + ",".join(parts) + "]"
+
+
+def _gen_ordinary_list(r: random.Random, target_size: int) -> str:
+    # Ordinary weather readings list grown to within 2% of target_size (4 KB, 16 KB, 64 KB).
+    items = []
+    size = 2
+    while size < target_size:
+        item = dump_compact({"sensor": sym(r), "now": ctx(r)})
+        add = len(item) + (1 if items else 0)
+        if items and abs((size + add) - target_size) > abs(size - target_size):
+            break
+        items.append(item)
+        size += add
+    return "[" + ",".join(items) + "]"
+
+
+# (base_name, way, valid_json, kind, spec)
+# way matches CLI --row `hostile-<way>`
+HOSTILE_PIECES = [
+    # Ordinary same-length full-read baseline (for Rule 6 denominator)
+    ("ord", "all-read", True, "ordinary", None),
+    # 1. all-read
+    ("all-zero", "all-read", True, "repeat", ("[", "0", ",", "]")),
+    ("all-mixed", "all-read", True, "mixed", None),
+    # 2. pass-once (includes hostile.txt worst on all 4 tiers + valid JSON + backslash runs)
+    ("pass-brackets", "pass-once", False, "repeat", ('{"b":0,', "[][]", "", "}")),
+    ("pass-valid", "pass-once", True, "repeat", ("[", "[]", ",", "]")),
+    ("pass-slashes", "pass-once", True, "repeat", ('["', r"\\" * 31, '","', '"]')),
+    # 3. find-nothing (hostile.txt worst on AVX2/AVX-512, NEON, SSE2 + valid JSON)
+    ("find-esc-colon", "find-nothing", False, "repeat", ('{"b":0,', r'"\/":', "", "}")),
+    ("find-esc-empty", "find-nothing", False, "repeat", ('{"b":0,', r'"\/":"":[]', "", "}")),
+    ("find-empty-arr", "find-nothing", False, "repeat", ('{"b":0,', '"":[]"":', "", "}")),
+    ("find-valid", "find-nothing", True, "repeat", ("{", r'"\/":0', ",", "}")),
+    # 4. list-pass (hostile.txt worst on AVX2/AVX-512, NEON, SSE2)
+    ("list-pass-arr0", "list-pass", True, "repeat", ("[", "[0]", ",", "]")),
+    ("list-pass-zero", "list-pass", True, "repeat", ("[", "0", ",", "]")),
+    ("list-pass-nest", "list-pass", True, "repeat", ("[", "[[]],[0]", ",", "]")),
+    # 5. list-one-field (hostile.txt worst on AVX2/AVX-512/SSE2, NEON)
+    ("list-field-arr0", "list-one-field", True, "repeat", ("[", r'{"\/":0},[0]', ",", "]")),
+    ("list-field-zero", "list-one-field", True, "repeat", ("[", r'{"\/":0},0', ",", "]")),
+    # 6. list-early (hostile.txt worst on AVX2/AVX-512/SSE2, NEON)
+    ("list-early-deep", "list-early", True, "repeat", ("[", "[[[0,0],0],0]", ",", "]")),
+    ("list-early-zero", "list-early", True, "repeat", ("[", "0", ",", "]")),
+]
+
+HOSTILE_SIZES = [
+    ("4k", 4096),
+    ("16k", 16384),
+    ("64k", 65536),
+]
+
+
+def generate_hostile(out_dir: str, seed: int = 19, self_test: bool = False):
+    os.makedirs(out_dir, exist_ok=True)
+    r = random.Random(seed)
+    meta = {}
+
+    for base_name, way, valid_json, kind, spec in HOSTILE_PIECES:
+        for size_tag, target in HOSTILE_SIZES:
+            name = f"{base_name}-{size_tag}"
+            if kind == "ordinary":
+                count = 16 if target <= 16384 else 4
+                lines = [_gen_ordinary_list(r, target) for _ in range(count)]
+            elif kind == "mixed":
+                count = 16 if target <= 16384 else 4
+                lines = [_gen_mixed_small(r, target) for _ in range(count)]
+            else:
+                open_, piece, sep, close = spec
+                lines = [_fill_piece(open_, piece, sep, close, target)]
+
+            byte_lens = [len(line.encode("utf-8")) for line in lines]
+            avg_bytes = sum(byte_lens) / len(byte_lens)
+            ratio = abs(avg_bytes - target) / target
+            if ratio > 0.05:
+                raise AssertionError(
+                    f"hostile {name}: avg {avg_bytes:.1f} B differs from target {target} B by {ratio*100:.2f}%"
+                )
+
+            jsonl_path = os.path.join(out_dir, f"{name}.jsonl")
+            with open(jsonl_path, "w", encoding="utf-8") as f:
+                for line in lines:
+                    assert "\n" not in line and "\r" not in line, f"newline in {name}"
+                    f.write(line)
+                    f.write("\n")
+
+            if self_test:
+                with open(jsonl_path, "r", encoding="utf-8") as f:
+                    read_back = f.read().splitlines()
+                assert len(read_back) == len(lines), f"hostile {name}: line count mismatch"
+                if valid_json:
+                    for idx, line in enumerate(read_back):
+                        json.loads(line)
+
+            meta[name] = {
+                "base": base_name,
+                "size_tag": size_tag,
+                "target_bytes": target,
+                "way": way,
+                "valid_json": valid_json,
+                "count": len(lines),
+                "avg_bytes": round(avg_bytes, 2),
+                "min_bytes": min(byte_lens),
+                "max_bytes": max(byte_lens),
+                "total_bytes": sum(byte_lens),
+                "preview": lines[0][:40],
+            }
+
+    with open(os.path.join(out_dir, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f, indent=2)
+        f.write("\n")
+
+    return meta
+
+
 def main():
     ap = argparse.ArgumentParser(description="Generate jsonspan benchmark message sets.")
     ap.add_argument("--out", required=True, help="Output directory for .jsonl and .chk files")
+    ap.add_argument("--hostile-out", default="", help="Optional output directory for Part 2 hostile fixtures")
     ap.add_argument("--seed", type=int, default=7, help="PRNG seed (default: 7)")
     ap.add_argument("--self-test", action="store_true", help="Read every line back with json.loads")
     ap.add_argument("--print-level100", action="store_true", help="Print LEVEL_100_KEYS as Rust array")
@@ -1021,6 +1153,16 @@ def main():
             f"{name:16s} {m['count']:5d} {m['avg_bytes']:9.1f} {m['min_bytes']:7d} {m['max_bytes']:7d} "
             f"{m['total_bytes']/1024:9.1f} {tgt:>8s}"
         )
+
+    if args.hostile_out:
+        hmeta = generate_hostile(args.hostile_out, seed=args.seed + 12, self_test=args.self_test)
+        print(f"\nHostile fixtures ({len(hmeta)} files -> {args.hostile_out}):")
+        print(f"{'fixture':22s} {'way':15s} {'valid':>5s} {'msgs':>4s} {'avg B':>8s} {'target':>7s}")
+        for name, m in hmeta.items():
+            print(
+                f"{name:22s} {m['way']:15s} {str(m['valid_json']):>5s} {m['count']:4d} "
+                f"{m['avg_bytes']:8.1f} {m['target_bytes']:7d}"
+            )
 
 
 if __name__ == "__main__":

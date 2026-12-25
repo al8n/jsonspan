@@ -17,14 +17,10 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  bench-x86:
-    name: bench-x86 (${{ matrix.slot }})
+  check-x86:
+    name: check-x86 (tests, 4 defects, disasm)
     runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        slot: [9, 10, 11, 12, 13, 14, 15, 16]
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - name: Print CPU and cache info
@@ -34,19 +30,144 @@ jobs:
           grep -m1 "flags" /proc/cpuinfo || true
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
-      - name: Generate messages and self-test
-        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
+      - name: Run Section 2.3 exhaustive and 2M random checks
+        run: |
+          mkdir -p /tmp/check-out
+          cargo test --manifest-path bench/Cargo.toml --release --test part2_checks -- --nocapture | tee /tmp/check-out/part2-checks-x86.txt
+      - name: Build and verify --check (all shapes and hostile fixtures, current + SSE2)
+        run: |
+          cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-x86-current.txt
+          ./bench/target/release/jsonspan-bench --check --tier sse2 --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-x86-sse2.txt
+      - name: Verify 4 planted defects each compile and fail tests
+        run: |
+          for feat in defect_drop_carry defect_most_plus_one defect_kept_outside defect_closes_in_string; do
+            echo "=== Planted defect: $feat ==="
+            cargo test --manifest-path bench/Cargo.toml --release --test part2_checks --features "$feat" --no-run
+            if cargo test --manifest-path bench/Cargo.toml --release --test part2_checks --features "$feat" > "/tmp/check-out/defect-${feat}-x86.txt" 2>&1; then
+              echo "ERROR: planted defect $feat PASSED tests!"
+              cat "/tmp/check-out/defect-${feat}-x86.txt"
+              exit 1
+            fi
+            echo "OK: planted defect $feat failed tests as required"
+            grep -E "FAILED|panicked" "/tmp/check-out/defect-${feat}-x86.txt" | head -n 5 || true
+          done
+      - name: Build and disassemble one 64-byte look (SSE2, AVX2, AVX-512)
+        run: |
+          RUSTFLAGS="" cargo build --manifest-path bench/Cargo.toml --release --bin disasm-probe --features expect_sse2 --target-dir bench/target-disasm-sse2
+          python3 bench/disasm.py \
+            --bin bench/target-disasm-sse2/release/disasm-probe \
+            --tier sse2 \
+            --flags "default (x86-64 SSE2)" \
+            --out-json /tmp/check-out/disasm-sse2.json \
+            --out-asm /tmp/check-out/disasm-sse2.asm
+
+          RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --manifest-path bench/Cargo.toml --release --bin disasm-probe --features expect_avx2 --target-dir bench/target-disasm-avx2
+          python3 bench/disasm.py \
+            --bin bench/target-disasm-avx2/release/disasm-probe \
+            --tier avx2 \
+            --flags "-C target-cpu=x86-64-v3" \
+            --out-json /tmp/check-out/disasm-avx2.json \
+            --out-asm /tmp/check-out/disasm-avx2.asm
+
+          RUSTFLAGS="-C target-cpu=icelake-server" cargo build --manifest-path bench/Cargo.toml --release --bin disasm-probe --features expect_avx512 --target-dir bench/target-disasm-avx512
+          python3 bench/disasm.py \
+            --bin bench/target-disasm-avx512/release/disasm-probe \
+            --tier avx512 \
+            --flags "-C target-cpu=icelake-server" \
+            --out-json /tmp/check-out/disasm-avx512.json \
+            --out-asm /tmp/check-out/disasm-avx512.asm
+      - name: Upload x86 check and disasm artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: part2-check-x86
+          path: /tmp/check-out/
+
+  check-arm:
+    name: check-arm (tests, 4 defects, disasm)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Print CPU and cache info
+        run: |
+          lscpu || true
+          grep -m1 "Features" /proc/cpuinfo || true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
+      - name: Run Section 2.3 exhaustive and 2M random checks
+        run: |
+          mkdir -p /tmp/check-out
+          cargo test --manifest-path bench/Cargo.toml --release --test part2_checks -- --nocapture | tee /tmp/check-out/part2-checks-arm.txt
+      - name: Build and verify --check (all shapes and hostile fixtures)
+        run: |
+          cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/check-out/check-arm-current.txt
+      - name: Verify 4 planted defects each compile and fail tests
+        run: |
+          for feat in defect_drop_carry defect_most_plus_one defect_kept_outside defect_closes_in_string; do
+            echo "=== Planted defect: $feat ==="
+            cargo test --manifest-path bench/Cargo.toml --release --test part2_checks --features "$feat" --no-run
+            if cargo test --manifest-path bench/Cargo.toml --release --test part2_checks --features "$feat" > "/tmp/check-out/defect-${feat}-arm.txt" 2>&1; then
+              echo "ERROR: planted defect $feat PASSED tests!"
+              cat "/tmp/check-out/defect-${feat}-arm.txt"
+              exit 1
+            fi
+            echo "OK: planted defect $feat failed tests as required"
+            grep -E "FAILED|panicked" "/tmp/check-out/defect-${feat}-arm.txt" | head -n 5 || true
+          done
+      - name: Build and disassemble one 64-byte look (NEON)
+        run: |
+          cargo build --manifest-path bench/Cargo.toml --release --bin disasm-probe --features expect_neon --target-dir bench/target-disasm-neon
+          python3 bench/disasm.py \
+            --bin bench/target-disasm-neon/release/disasm-probe \
+            --tier neon \
+            --flags "default (aarch64 NEON)" \
+            --out-json /tmp/check-out/disasm-neon.json \
+            --out-asm /tmp/check-out/disasm-neon.asm
+      - name: Upload ARM check and disasm artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: part2-check-arm
+          path: /tmp/check-out/
+
+  bench-x86:
+    name: bench-x86 (${{ matrix.slot }})
+    needs: [check-x86, check-arm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Print CPU and cache info
+        run: |
+          lscpu || true
+          grep -m1 "model name" /proc/cpuinfo || true
+          grep -m1 "flags" /proc/cpuinfo || true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
       - name: Build default
-        run: cargo build --manifest-path bench/Cargo.toml --release
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
       - name: Verify correctness (default)
         run: |
           mkdir -p /tmp/bench-out
-          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
-      - name: Run Part 1 benchmarks (default)
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
+      - name: Run Part 2 benchmarks (default)
         run: >-
           python3 bench/run.py
+          --part 2
           --bin ./bench/target/release/jsonspan-bench
           --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
           --build default
           --slot ${{ matrix.slot }}
           --check-log /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
@@ -54,14 +175,16 @@ jobs:
       - name: Build native
         env:
           RUSTFLAGS: -C target-cpu=native
-        run: cargo build --manifest-path bench/Cargo.toml --release --target-dir bench/target-native
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench --target-dir bench/target-native
       - name: Verify correctness (native)
-        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
-      - name: Run Part 1 benchmarks (native)
+        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
+      - name: Run Part 2 benchmarks (native)
         run: >-
           python3 bench/run.py
+          --part 2
           --bin ./bench/target-native/release/jsonspan-bench
           --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
           --build native
           --slot ${{ matrix.slot }}
           --check-log /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
@@ -69,11 +192,71 @@ jobs:
       - name: Upload raw results
         uses: actions/upload-artifact@v7
         with:
-          name: part1-x86-${{ matrix.slot }}
+          name: part2-x86-${{ matrix.slot }}
+          path: /tmp/bench-out/
+
+  bench-arm:
+    name: bench-arm (${{ matrix.slot }})
+    needs: [check-x86, check-arm]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Print CPU and cache info
+        run: |
+          lscpu || true
+          grep -m1 "Features" /proc/cpuinfo || true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
+      - name: Build default
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
+      - name: Verify correctness (default)
+        run: |
+          mkdir -p /tmp/bench-out
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-default.txt
+      - name: Run Part 2 benchmarks (default)
+        run: >-
+          python3 bench/run.py
+          --part 2
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
+          --build default
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-arm-${{ matrix.slot }}-default.txt
+          --out /tmp/bench-out/bench-arm-${{ matrix.slot }}-default.json
+      - name: Build native
+        env:
+          RUSTFLAGS: -C target-cpu=native
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench --target-dir bench/target-native
+      - name: Verify correctness (native)
+        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
+      - name: Run Part 2 benchmarks (native)
+        run: >-
+          python3 bench/run.py
+          --part 2
+          --bin ./bench/target-native/release/jsonspan-bench
+          --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
+          --build native
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
+          --out /tmp/bench-out/bench-arm-${{ matrix.slot }}-native.json
+      - name: Upload raw results
+        uses: actions/upload-artifact@v7
+        with:
+          name: part2-arm-${{ matrix.slot }}
           path: /tmp/bench-out/
 
   callgrind-x86:
     name: callgrind-x86
+    needs: [check-x86, check-arm]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -82,43 +265,61 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
-      - name: Generate messages and self-test
-        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
       - name: Build default with line tables
         env:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-        run: cargo build --manifest-path bench/Cargo.toml --release
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
       - name: Verify correctness (default)
-        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data
-      - name: Collect Callgrind counts (default)
+        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile
+      - name: Collect Callgrind counts (default AVX2)
         run: >-
           python3 bench/callgrind.py
+          --part 2
+          --mode full
           --bin ./bench/target/release/jsonspan-bench
           --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
           --build default
-          --out /tmp/bench-out/callgrind-x86-default.json
-      - name: Build x86-64-v3 (AVX2) with line tables
+          --out /tmp/bench-out/callgrind-x86-default-avx2.json
+      - name: Collect Callgrind counts (default SSE2)
+        run: >-
+          python3 bench/callgrind.py
+          --part 2
+          --mode sse2
+          --tier sse2
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
+          --build default-sse2
+          --out /tmp/bench-out/callgrind-x86-default-sse2.json
+      - name: Build x86-64-v3 (AVX2 known CPU) with line tables
         env:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           RUSTFLAGS: -C target-cpu=x86-64-v3
-        run: cargo build --manifest-path bench/Cargo.toml --release --target-dir bench/target-v3
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench --target-dir bench/target-v3
       - name: Verify correctness (x86-64-v3)
-        run: ./bench/target-v3/release/jsonspan-bench --check --data /tmp/bench-data
-      - name: Collect Callgrind counts (x86-64-v3)
+        run: ./bench/target-v3/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile
+      - name: Collect Callgrind counts (x86-64-v3 known)
         run: >-
           python3 bench/callgrind.py
+          --part 2
+          --mode known
           --bin ./bench/target-v3/release/jsonspan-bench
           --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
           --build x86-64-v3
-          --out /tmp/bench-out/callgrind-x86-v3.json
+          --out /tmp/bench-out/callgrind-x86-v3-known.json
       - name: Upload callgrind results
         uses: actions/upload-artifact@v7
         with:
-          name: part1-callgrind-x86
+          name: part2-callgrind-x86
           path: /tmp/bench-out/
 
   callgrind-arm:
     name: callgrind-arm
+    needs: [check-x86, check-arm]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -127,23 +328,26 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       - name: Install Rust
         run: rustup update stable --no-self-update && rustup default stable
-      - name: Generate messages and self-test
-        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Generate messages and hostile fixtures
+        run: python3 bench/messages.py --out /tmp/bench-data --hostile-out /tmp/bench-hostile --self-test
       - name: Build default with line tables
         env:
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-        run: cargo build --manifest-path bench/Cargo.toml --release
+        run: cargo build --manifest-path bench/Cargo.toml --release --bin jsonspan-bench
       - name: Verify correctness (default)
-        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data
-      - name: Collect Callgrind counts (default)
+        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data --hostile /tmp/bench-hostile
+      - name: Collect Callgrind counts (default NEON)
         run: >-
           python3 bench/callgrind.py
+          --part 2
+          --mode full
           --bin ./bench/target/release/jsonspan-bench
           --data /tmp/bench-data
+          --hostile /tmp/bench-hostile
           --build default
-          --out /tmp/bench-out/callgrind-arm-default.json
+          --out /tmp/bench-out/callgrind-arm-default-neon.json
       - name: Upload callgrind results
         uses: actions/upload-artifact@v7
         with:
-          name: part1-callgrind-arm
+          name: part2-callgrind-arm
           path: /tmp/bench-out/

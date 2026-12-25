@@ -77,6 +77,29 @@ fn text_to_str_escaped<'a>(text: Text<'a>) -> Str<'a> {
   Str(Cow::Owned(out))
 }
 
+/// Converts a `proto::Text` to `Str<'a>`: borrowed when plain, decoded into a `String` when
+/// escaped.
+#[inline]
+pub fn proto_text_to_str<'a>(text: jsonspan_bench::proto::Text<'a>) -> Str<'a> {
+  if let Some(plain) = text.plain() {
+    return Str(Cow::Borrowed(plain));
+  }
+  proto_text_to_str_escaped(text)
+}
+
+#[cold]
+#[inline(never)]
+fn proto_text_to_str_escaped<'a>(text: jsonspan_bench::proto::Text<'a>) -> Str<'a> {
+  let mut out = String::with_capacity(text.raw().len());
+  for piece in text.pieces() {
+    match piece {
+      jsonspan_bench::proto::Piece::Run(run) => out.push_str(run),
+      jsonspan_bench::proto::Piece::Char(ch) => out.push(ch),
+    }
+  }
+  Str(Cow::Owned(out))
+}
+
 /// A quoted decimal number (`digits * 10^-scale`, negated if `negative`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Decimal {
@@ -88,6 +111,15 @@ pub struct Decimal {
 impl Decimal {
   #[inline]
   pub const fn from_digits(d: Digits<u64>) -> Self {
+    Self {
+      negative: d.is_negative(),
+      digits: d.digits(),
+      scale: d.scale(),
+    }
+  }
+
+  #[inline]
+  pub const fn from_proto_digits(d: jsonspan_bench::proto::Digits<u64>) -> Self {
     Self {
       negative: d.is_negative(),
       digits: d.digits(),

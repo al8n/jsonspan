@@ -1,14 +1,42 @@
+[workspace]
+
 [package]
 name = "jsonspan-bench"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
-[workspace]
+[features]
+default = []
+defect_drop_carry = []
+defect_most_plus_one = []
+defect_kept_outside = []
+defect_closes_in_string = []
+expect_sse2 = []
+expect_avx2 = []
+expect_avx512 = []
+expect_neon = []
+
+[lib]
+name = "jsonspan_bench"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jsonspan-bench"
+path = "src/main.rs"
+
+[[bin]]
+name = "disasm-probe"
+path = "src/bin/disasm_probe.rs"
 
 [dependencies]
-graphql-proto = { git = "https://github.com/al8n/smear", rev = "0aecb916ea149204b59b1cee04e43ff913f9999f" }
 jsonspan = { path = "..", features = ["std"] }
+memspan = { version = "0.2.1", features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sonic-rs = "=0.5.12"
+graphql-proto = { git = "https://github.com/al8n/smear", rev = "0aecb916ea149204b59b1cee04e43ff913f9999f" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

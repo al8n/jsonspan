@@ -18,6 +18,19 @@ impl From<Error> for TapeError {
   }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProtoTapeError {
+  Json(jsonspan_bench::proto::Error),
+  DuplicateKey(usize),
+}
+
+impl From<jsonspan_bench::proto::Error> for ProtoTapeError {
+  #[inline]
+  fn from(e: jsonspan_bench::proto::Error) -> Self {
+    Self::Json(e)
+  }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Span {
   start: usize,
@@ -301,6 +314,170 @@ fn check_duplicates(names: &mut [Name], arena: &str) -> Result<(), TapeError> {
   }
   match first {
     Some(at) => Err(TapeError::DuplicateKey(at)),
+    None => Ok(()),
+  }
+}
+
+/// Read JSON into a `Tape` using any `proto::Cursor<'_, M>` (`D`, `P`, `S-place`, `S-quotes`,
+/// `D-known`).
+#[inline(always)]
+pub fn read_proto_cursor<M: jsonspan_bench::proto::Mode>(
+  mut c: jsonspan_bench::proto::Cursor<'_, M>,
+  input_len: usize,
+) -> Result<Tape, ProtoTapeError> {
+  use jsonspan_bench::proto::Kind as PK;
+
+  let mut entries = Vec::new();
+  let mut arena = String::with_capacity(input_len);
+  let mut stack: Vec<Frame> = Vec::new();
+  let mut names: Vec<Name> = Vec::new();
+
+  'value: loop {
+    match c.kind()? {
+      PK::Array => {
+        let entry = entries.len();
+        if c.enter_array()? {
+          entries.push(Entry::Array(Extent { end: 0, len: 0 }));
+          stack.push(Frame {
+            entry,
+            len: 0,
+            object: false,
+            names: names.len(),
+          });
+          continue 'value;
+        }
+        entries.push(Entry::Array(Extent {
+          end: entry + 1,
+          len: 0,
+        }));
+      }
+      PK::Object => {
+        let entry = entries.len();
+        if c.enter_object()? {
+          entries.push(Entry::Object(Extent { end: 0, len: 0 }));
+          stack.push(Frame {
+            entry,
+            len: 0,
+            object: true,
+            names: names.len(),
+          });
+          push_proto_key(&mut c, &mut entries, &mut arena, &mut names)?;
+          continue 'value;
+        }
+        entries.push(Entry::Object(Extent {
+          end: entry + 1,
+          len: 0,
+        }));
+      }
+      PK::Text => {
+        let span = push_proto_text(c.text()?, &mut arena);
+        entries.push(Entry::String(span));
+      }
+      PK::Number => {
+        let num = c.number()?;
+        let start = arena.len();
+        arena.push_str(num);
+        entries.push(Entry::Number(Span {
+          start,
+          end: arena.len(),
+        }));
+      }
+      PK::Bool => {
+        entries.push(Entry::Bool(c.bool()?));
+      }
+      PK::Null => {
+        let _ = c.null()?;
+        entries.push(Entry::Null);
+      }
+    }
+
+    loop {
+      let Some(frame) = stack.last_mut() else {
+        c.end()?;
+        return Ok(Tape { entries, arena });
+      };
+      frame.len += 1;
+      let object = frame.object;
+      if object {
+        if c.next_member()? {
+          push_proto_key(&mut c, &mut entries, &mut arena, &mut names)?;
+          continue 'value;
+        }
+        let frame = stack.pop().unwrap();
+        check_proto_duplicates(&mut names[frame.names..], &arena)?;
+        names.truncate(frame.names);
+        entries[frame.entry] = Entry::Object(Extent {
+          end: entries.len(),
+          len: frame.len,
+        });
+      } else {
+        if c.next_element()? {
+          continue 'value;
+        }
+        let frame = stack.pop().unwrap();
+        entries[frame.entry] = Entry::Array(Extent {
+          end: entries.len(),
+          len: frame.len,
+        });
+      }
+    }
+  }
+}
+
+#[inline(always)]
+fn push_proto_text(text: jsonspan_bench::proto::Text<'_>, arena: &mut String) -> Span {
+  let start = arena.len();
+  if let Some(plain) = text.plain() {
+    arena.push_str(plain);
+  } else {
+    push_proto_text_escaped(text, arena);
+  }
+  Span {
+    start,
+    end: arena.len(),
+  }
+}
+
+#[cold]
+#[inline(never)]
+fn push_proto_text_escaped(text: jsonspan_bench::proto::Text<'_>, arena: &mut String) {
+  for piece in text.pieces() {
+    match piece {
+      jsonspan_bench::proto::Piece::Run(run) => arena.push_str(run),
+      jsonspan_bench::proto::Piece::Char(ch) => arena.push(ch),
+    }
+  }
+}
+
+#[inline(always)]
+fn push_proto_key<M: jsonspan_bench::proto::Mode>(
+  c: &mut jsonspan_bench::proto::Cursor<'_, M>,
+  entries: &mut Vec<Entry>,
+  arena: &mut String,
+  names: &mut Vec<Name>,
+) -> Result<(), ProtoTapeError> {
+  let key = c.key()?;
+  let at = key.offset();
+  let span = push_proto_text(key, arena);
+  entries.push(Entry::String(span));
+  names.push(Name { span, at });
+  Ok(())
+}
+
+fn check_proto_duplicates(names: &mut [Name], arena: &str) -> Result<(), ProtoTapeError> {
+  if names.len() < 2 {
+    return Ok(());
+  }
+  let text = |name: &Name| &arena[name.span.start..name.span.end];
+  names.sort_unstable_by(|a, b| text(a).cmp(text(b)).then(a.at.cmp(&b.at)));
+  let mut first: Option<usize> = None;
+  for pair in names.windows(2) {
+    if text(&pair[0]) == text(&pair[1]) {
+      first = Some(first.map_or(pair[1].at, |at| at.min(pair[1].at)));
+    }
+  }
+  match first {
+    Some(at) => Err(ProtoTapeError::DuplicateKey(at)),
     None => Ok(()),
   }
 }
