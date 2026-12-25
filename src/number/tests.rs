@@ -1,15 +1,26 @@
 use std::{
+  fmt::Debug,
   format,
   string::{String, ToString as _},
 };
 
 use super::*;
-use crate::{Cursor, ErrorKind, Limits};
+use crate::{Cursor, Error, ErrorKind, Limits};
+
+/// Runs an operation on a text that it has to pass as a whole.
+fn whole<'a, T>(
+  text: &'a str,
+  operation: impl FnOnce(&mut Cursor<'a>) -> Result<T, Error>,
+) -> Result<T, Error> {
+  let mut cursor = Cursor::new(text, Limits::new());
+  let answer = operation(&mut cursor)?;
+  assert_eq!(cursor.end(), Ok(()), "{text}");
+  Ok(answer)
+}
 
 fn int<T: Int>(text: &str) -> Result<T, ErrorKind> {
-  let bare = Cursor::new(text, Limits::new()).int();
-  let quoted = format!("\"{text}\"");
-  let quoted = Cursor::new(&quoted, Limits::new()).quoted_int::<T>();
+  let bare = whole(text, Cursor::int);
+  let quoted = whole(&format!("\"{text}\""), Cursor::quoted_int::<T>);
   match (bare, quoted) {
     (Ok(int), Ok(_)) => Ok(int),
     (Err(bare), Err(quoted)) if bare.kind() == quoted.kind() => Err(bare.kind()),
@@ -17,8 +28,14 @@ fn int<T: Int>(text: &str) -> Result<T, ErrorKind> {
   }
 }
 
-fn digits<T: Unsigned>(text: &str) -> Result<(bool, T, i32), ErrorKind> {
-  let digits = Cursor::new(text, Limits::new()).digits();
+fn digits<T: Unsigned + PartialEq + Debug>(text: &str) -> Result<(bool, T, i32), ErrorKind> {
+  let digits = whole(text, Cursor::digits);
+  let quoted = whole(&format!("\"{text}\""), Cursor::quoted_digits);
+  assert_eq!(
+    digits.map_err(|error| error.kind()),
+    quoted.map_err(|error| error.kind()),
+    "{text}"
+  );
   digits
     .map(|digits| (digits.is_negative(), digits.digits(), digits.scale()))
     .map_err(|error| error.kind())

@@ -85,6 +85,7 @@ fn the_two_large_ones() {
     Some((ErrorKind::TooDeep, 64))
   );
   let deepest = Limits::new().with_depth(Limits::MAX_DEPTH);
+  assert_eq!(Limits::new().with_depth(u32::MAX), deepest);
   assert_eq!(
     both(arrays.as_bytes(), deepest),
     Some((ErrorKind::TooDeep, 1024))

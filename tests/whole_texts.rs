@@ -301,6 +301,9 @@ fn names_by_their_meaning() {
     let name = cursor.key().unwrap();
     assert_eq!(NAMES.index_of(&name), number, "{raw}");
     assert_eq!(name.is("mean"), number == Some(2), "{raw}");
+    for other in ["", "m", "mea", "moan", "means", "meaN"] {
+      assert!(!name.is(other), "{raw} is not {other}");
+    }
     assert_eq!(found.find(&NAMES, |_| true), Ok(number), "{raw}");
   }
 }
@@ -562,6 +565,42 @@ fn wrong_use() {
       );
     }
   }
+}
+
+/// A comma promises that something follows, and the operation that passes it looks whether it does.
+#[test]
+fn behind_a_comma() {
+  let fails = |text: &str, at: usize, object: bool| {
+    let mut cursor = Cursor::new(text, Limits::new());
+    if object {
+      cursor.enter_object().unwrap();
+      cursor.key().unwrap();
+    } else {
+      cursor.enter_array().unwrap();
+    }
+    cursor.pass().unwrap();
+    let result = run(&mut cursor, |cursor| {
+      if object {
+        cursor.next_member()
+      } else {
+        cursor.next_element()
+      }
+    });
+    let kind = if at < text.len() {
+      ErrorKind::UnexpectedByte
+    } else {
+      ErrorKind::UnexpectedEnd
+    };
+    assert_eq!(result.map_err(fault), Err((kind, at)), "{text}");
+  };
+  fails("[1,]", 3, false);
+  fails("[1, }", 4, false);
+  fails("[1,", 3, false);
+  fails("[1}", 2, false);
+  fails(r#"{"a":1,}"#, 7, true);
+  fails(r#"{"a":1, 2}"#, 8, true);
+  fails(r#"{"a":1,  "#, 9, true);
+  fails(r#"{"a":1]"#, 6, true);
 }
 
 /// Between quotes the grammar is the same, and what breaks it is reported at its byte.
