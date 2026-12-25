@@ -13,6 +13,7 @@ mod cursor;
 mod error;
 mod escape;
 mod exact;
+mod inline;
 mod limits;
 mod names;
 mod number;

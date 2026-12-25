@@ -14,6 +14,7 @@ fn end(bytes: &[u8]) -> Error {
   Error::new(ErrorKind::UnexpectedEnd, bytes.len())
 }
 
+#[inline]
 fn byte(bytes: &[u8], at: usize) -> Result<u8> {
   bytes.get(at).copied().ok_or_else(|| end(bytes))
 }
@@ -31,6 +32,7 @@ fn expect(bytes: &[u8], at: usize, wanted: u8) -> Result<usize> {
   }
 }
 
+#[inline]
 pub(crate) fn kind(bytes: &[u8], at: usize) -> Result<Kind> {
   Ok(match byte(bytes, at)? {
     b'{' => Kind::Object,
@@ -69,6 +71,16 @@ pub(crate) struct Closed {
   pub(crate) end: usize,
   /// Whether a backslash stands between the quotes.
   pub(crate) escaped: bool,
+}
+
+impl Closed {
+  /// One without a backslash.
+  pub(crate) const fn plain(end: usize) -> Self {
+    Self {
+      end,
+      escaped: false,
+    }
+  }
 }
 
 /// `count` hexadecimal digits at `from`, which belong to the escape whose backslash is at `at`.
@@ -259,7 +271,7 @@ pub(crate) fn literal(bytes: &[u8], mut at: usize) -> Result<usize> {
 
 // ── objects and arrays
 
-const fn closing(object: bool) -> u8 {
+pub(crate) const fn closing(object: bool) -> u8 {
   if object { b'}' } else { b']' }
 }
 
@@ -384,38 +396,31 @@ fn known(bytes: &[u8], open: usize, name: Closed, names: Table<'_>) -> Option<(u
   Some((number, scan::blanks(bytes, colon + 1)))
 }
 
-/// From a name to the next one that is known and wanted, itself included: its number, and the place
-/// of its value. Without a number: the place behind the object.
+/// A name that is looked up and not handed out, so the limit of a text does not bind it. As [`key`].
+pub(crate) fn name(bytes: &[u8], at: usize, depth: u32) -> Result<(Closed, usize)> {
+  byte(bytes, at)?;
+  if depth == 0 {
+    return Err(unexpected(at));
+  }
+  key(bytes, at, ANY)
+}
+
+/// From a member's value to the next name that is known and wanted: its number, and the place of its
+/// value. Without a number: the place behind the object.
 ///
-/// The name at `at` is read as by [`key`], those behind it are passed over. `wanted` is asked once
-/// for each known name, in the order of the text.
+/// Everything on the way is passed over. `wanted` is asked once for each known name, in the order of
+/// the text.
 pub(crate) fn find(
   bytes: &[u8],
-  at: usize,
+  mut at: usize,
   depth: u32,
   limits: Limits,
   names: Table<'_>,
   wanted: &mut dyn FnMut(usize) -> bool,
 ) -> Result<(Option<usize>, usize)> {
-  byte(bytes, at)?;
-  if depth == 0 {
-    return Err(unexpected(at));
-  }
-  // A name is not handed out, so the limit of a text does not bind it.
-  let (name, value) = key(bytes, at, ANY)?;
-  let first = bytes
-    .get(at + 1..name.end)
-    .and_then(|raw| names.find(raw, name.escaped));
-  if let Some(number) = first
-    && wanted(number)
-  {
-    return Ok((Some(number), value));
-  }
-
   // As `close`, for the object's own bracket.
   let most = limits.depth() - depth + 1;
   let mut left = 1;
-  let mut at = value;
   loop {
     match byte(bytes, at)? {
       b'\\' => at += 1,

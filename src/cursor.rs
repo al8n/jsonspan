@@ -3,6 +3,8 @@ use core::fmt;
 use crate::{
   Checked, Digits, Error, ErrorKind, Int, Limits, Names, Text, Unsigned, Word,
   exact::{self, Closed, Number},
+  inline,
+  limits::ANY,
   scan,
 };
 
@@ -140,9 +142,12 @@ impl<'a> Cursor<'a> {
   }
 
   /// Moves to the first token at or behind `at`.
-  #[inline]
+  #[inline(always)]
   fn settle(&mut self, at: usize) {
-    self.at = scan::blanks(self.bytes(), at);
+    self.at = match inline::near(self.bytes(), at) {
+      Some((_, at)) => at,
+      None => scan::blanks(self.bytes(), at),
+    };
   }
 
   // ── where it stands
@@ -236,14 +241,42 @@ impl<'a> Cursor<'a> {
     self.next(false)
   }
 
+  // Every operation asks its inline half first. If that is not sure, the exact half answers for the
+  // same token. It gets the text, the place and the limits by value and never the cursor, so that the
+  // cursor can stay in registers.
+
+  #[inline(always)]
   fn enter(&mut self, object: bool) -> Result<bool, Error> {
+    if self.depth < self.limits.depth()
+      && let Some((inside, at)) = inline::enter(self.bytes(), self.at, object)
+    {
+      if inside {
+        self.at = at;
+        self.depth += 1;
+      } else {
+        self.settle(at);
+      }
+      return Ok(inside);
+    }
     let (inside, at) = exact::enter(self.bytes(), self.at, object, self.depth, self.limits)?;
     self.at = at;
     self.depth += u32::from(inside);
     Ok(inside)
   }
 
+  #[inline(always)]
   fn next(&mut self, object: bool) -> Result<bool, Error> {
+    if self.depth > 0
+      && let Some((more, at)) = inline::next(self.bytes(), self.at, object)
+    {
+      if more {
+        self.at = at;
+      } else {
+        self.settle(at);
+        self.depth -= 1;
+      }
+      return Ok(more);
+    }
     let (more, at) = exact::next(self.bytes(), self.at, object, self.depth)?;
     self.at = at;
     self.depth -= u32::from(!more);
@@ -269,8 +302,13 @@ impl<'a> Cursor<'a> {
   ///
   /// Those of [`text`](Self::text), and [`UnexpectedByte`](ErrorKind::UnexpectedByte) where the colon
   /// should stand.
+  #[inline]
   pub fn key(&mut self) -> Result<Text<'a>, Error> {
-    let (name, value) = exact::key(self.bytes(), self.at, self.limits.text())?;
+    let limit = self.limits.text();
+    let (name, value) = match inline::key(self.bytes(), self.at, limit) {
+      Some((end, value)) => (Closed::plain(end), value),
+      None => exact::key(self.bytes(), self.at, limit)?,
+    };
     let name = self.lend(name);
     self.at = value;
     Ok(name)
@@ -294,23 +332,33 @@ impl<'a> Cursor<'a> {
   /// [`InvalidEscape`](ErrorKind::InvalidEscape), [`LoneSurrogate`](ErrorKind::LoneSurrogate),
   /// [`UnexpectedEnd`](ErrorKind::UnexpectedEnd), and
   /// [`TextTooLong`](ErrorKind::TextTooLong) once the closing quote is found.
+  #[inline]
   pub fn text(&mut self) -> Result<Text<'a>, Error> {
-    let closed = exact::text(self.bytes(), self.at, self.limits.text())?;
+    let limit = self.limits.text();
+    let closed = match inline::text(self.bytes(), self.at, limit) {
+      Some(end) => Closed::plain(end),
+      None => exact::text(self.bytes(), self.at, limit)?,
+    };
     let text = self.lend(closed);
     self.settle(closed.end + 1);
     Ok(text)
   }
 
+  // The word is nearly always a constant. Inline, the compiler sees its length and its bytes, and
+  // the compare is one or two loads.
+  #[inline(always)]
   fn passes(&mut self, spelled: &[u8]) -> bool {
-    let bytes = self.bytes().get(self.at..).unwrap_or_default();
-    let here = bytes.starts_with(spelled);
-    if here {
-      self.settle(self.at + spelled.len());
+    match inline::word(self.bytes(), self.at, spelled) {
+      Some(behind) => {
+        self.settle(behind);
+        true
+      }
+      None => false,
     }
-    here
   }
 
   /// The text whose opening quote stands here.
+  #[inline]
   fn lend(&self, text: Closed) -> Text<'a> {
     Text::new(self.between(self.at + 1, text.end), self.at, text.escaped)
   }
@@ -323,7 +371,14 @@ impl<'a> Cursor<'a> {
   ///
   /// Those of [`kind`](Self::kind), [`WrongKind`](ErrorKind::WrongKind), and
   /// [`UnexpectedByte`](ErrorKind::UnexpectedByte) at the first wrong letter.
+  #[inline]
   pub fn bool(&mut self) -> Result<bool, Error> {
+    for (value, word) in [(true, "true"), (false, "false")] {
+      if let Some(behind) = inline::word(self.bytes(), self.at, word.as_bytes()) {
+        self.settle(behind);
+        return Ok(value);
+      }
+    }
     if self.kind()? != Kind::Bool {
       return Err(Error::new(ErrorKind::WrongKind, self.at));
     }
@@ -338,7 +393,12 @@ impl<'a> Cursor<'a> {
   ///
   /// Those of [`kind`](Self::kind), and [`UnexpectedByte`](ErrorKind::UnexpectedByte) at the first
   /// wrong letter of a word that begins like `null`.
+  #[inline]
   pub fn null(&mut self) -> Result<bool, Error> {
+    if let Some(behind) = inline::word(self.bytes(), self.at, b"null") {
+      self.settle(behind);
+      return Ok(true);
+    }
     if self.kind()? != Kind::Null {
       return Ok(false);
     }
@@ -472,8 +532,19 @@ impl<'a> Cursor<'a> {
   ///
   /// In an array or an object only [`TooDeep`](ErrorKind::TooDeep), at the bracket that goes too far,
   /// and [`UnexpectedEnd`](ErrorKind::UnexpectedEnd). Of other values those of their own operation.
+  #[inline]
   pub fn pass(&mut self) -> Result<(), Error> {
-    self.settle(exact::pass(self.bytes(), self.at, self.depth, self.limits)?);
+    let bytes = self.bytes();
+    let behind = if let Some(end) = inline::text(bytes, self.at, ANY) {
+      end + 1
+    } else if self.depth < self.limits.depth()
+      && let Some(behind) = inline::empty(bytes, self.at)
+    {
+      behind
+    } else {
+      exact::pass(bytes, self.at, self.depth, self.limits)?
+    };
+    self.settle(behind);
     Ok(())
   }
 
@@ -528,19 +599,29 @@ impl<'a> Cursor<'a> {
   /// Those of [`key`](Self::key) for the name that stands here; behind it only
   /// [`TooDeep`](ErrorKind::TooDeep) and [`UnexpectedEnd`](ErrorKind::UnexpectedEnd). With nothing
   /// open [`UnexpectedByte`](ErrorKind::UnexpectedByte).
+  #[inline]
   pub fn find<const N: usize>(
     &mut self,
     names: &Names<N>,
     mut wanted: impl FnMut(usize) -> bool,
   ) -> Result<Option<usize>, Error> {
-    let (number, at) = exact::find(
-      self.bytes(),
-      self.at,
-      self.depth,
-      self.limits,
-      names.table(),
-      &mut wanted,
-    )?;
+    let bytes = self.bytes();
+    let (name, value) = match inline::key(bytes, self.at, ANY) {
+      Some((end, value)) if self.depth > 0 => (Closed::plain(end), value),
+      _ => exact::name(bytes, self.at, self.depth)?,
+    };
+    let here = names.index_of(&self.lend(name));
+    let (number, at) = match here {
+      Some(number) if wanted(number) => (here, value),
+      _ => exact::find(
+        bytes,
+        value,
+        self.depth,
+        self.limits,
+        names.table(),
+        &mut wanted,
+      )?,
+    };
     self.at = at;
     self.depth -= u32::from(number.is_none());
     Ok(number)
@@ -554,10 +635,17 @@ impl<'a> Cursor<'a> {
   /// # Errors
   ///
   /// [`TooDeep`](ErrorKind::TooDeep) and [`UnexpectedEnd`](ErrorKind::UnexpectedEnd).
+  #[inline]
   pub fn leave(&mut self) -> Result<(), Error> {
     if self.depth > 0 {
-      let most = self.limits.depth() - self.depth + 1;
-      self.settle(exact::close(self.bytes(), self.at, 1, most)?);
+      let behind = match inline::close(self.bytes(), self.at) {
+        Some(behind) => behind,
+        None => {
+          let most = self.limits.depth() - self.depth + 1;
+          exact::close(self.bytes(), self.at, 1, most)?
+        }
+      };
+      self.settle(behind);
       self.depth -= 1;
     }
     Ok(())
@@ -571,12 +659,21 @@ impl<'a> Cursor<'a> {
   /// # Errors
   ///
   /// [`TooDeep`](ErrorKind::TooDeep) and [`UnexpectedEnd`](ErrorKind::UnexpectedEnd).
+  #[inline]
   pub fn finish(&mut self) -> Result<(), Error> {
-    if self.depth > 0 {
-      let end = exact::close(self.bytes(), self.at, self.depth, self.limits.depth())?;
-      self.settle(end);
-      self.depth = 0;
+    let (mut at, mut left) = (self.at, self.depth);
+    // Often all that is left are the closing brackets, side by side.
+    while left > 0
+      && let Some(behind) = inline::close(self.bytes(), at)
+    {
+      at = behind;
+      left -= 1;
     }
+    if left > 0 {
+      at = exact::close(self.bytes(), at, left, self.limits.depth())?;
+    }
+    self.settle(at);
+    self.depth = 0;
     Ok(())
   }
 }

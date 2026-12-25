@@ -48,6 +48,7 @@ impl Word {
   }
 
   /// The name between its quotes, with the colon.
+  #[inline]
   pub(crate) fn as_key(&self) -> &[u8] {
     self
       .spelled
@@ -56,6 +57,7 @@ impl Word {
   }
 
   /// The name between its quotes.
+  #[inline]
   pub(crate) fn as_text(&self) -> &[u8] {
     self
       .spelled

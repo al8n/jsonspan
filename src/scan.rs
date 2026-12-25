@@ -79,6 +79,18 @@ pub(crate) fn text(bytes: &[u8], at: usize) -> usize {
   seek(bytes, at, stops, is_stop)
 }
 
+/// The place of the first quote, backslash or control byte among 16 bytes, without a branch that
+/// depends on it.
+#[inline(always)]
+pub(crate) fn text_in(window: &[u8; 16]) -> Option<usize> {
+  let ([low, high], _) = window.as_chunks::<8>() else {
+    return None; // not reached: 16 bytes are two words
+  };
+  let marks = u128::from(stops(u64::from_le_bytes(*high))) << 64
+    | u128::from(stops(u64::from_le_bytes(*low)));
+  (marks != 0).then(|| (marks.trailing_zeros() / 8) as usize)
+}
+
 /// The first byte at or behind `at` that is no digit.
 pub(crate) fn digits(bytes: &[u8], at: usize) -> usize {
   seek(bytes, at, no_digits, |byte| !byte.is_ascii_digit())
