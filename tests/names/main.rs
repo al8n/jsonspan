@@ -27,7 +27,8 @@ static ALL: Names<1000> = Names::new(THOUSAND).unwrap();
 
 /// Every name is found in a text, by both ways, and those behind the table's are not.
 fn check<const N: usize>(names: &Names<N>) {
-  for (number, name) in THOUSAND.into_iter().enumerate() {
+  let step = if cfg!(miri) { 29 } else { 1 };
+  for (number, name) in THOUSAND.into_iter().enumerate().step_by(step) {
     let expected = (number < N).then_some(number);
     let text = format!("{{\"{name}\":0}}");
     let mut cursor = Cursor::new(&text, Limits::new());

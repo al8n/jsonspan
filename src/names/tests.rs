@@ -89,7 +89,7 @@ fn the_last_compare_decides() {
 fn a_constant_has_the_same_hash() {
   let letters: String = ('a'..='z').chain('A'..='Z').chain('0'..='9').collect();
   for length in 0..=LONGEST {
-    for start in 0..letters.len() {
+    for start in (0..letters.len()).step_by(if cfg!(miri) { 23 } else { 1 }) {
       let name: String = letters.chars().cycle().skip(start).take(length).collect();
       let constant = Name::new(&name).unwrap();
       assert_eq!(constant.hash(), hash(name.as_bytes()), "{name}");

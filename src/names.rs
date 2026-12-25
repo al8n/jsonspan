@@ -227,9 +227,9 @@ impl Slot {
 /// static BODY: Names<3> = Names::new(["sensor", "range", "mean"]).unwrap();
 /// ```
 ///
-/// The compiler builds the table. It counts its steps while it computes a constant, and has a lint
-/// against more than two millions. Some 33,000 are enough for 1,000 names, and the lint begins at
-/// about 55,000 names.
+/// The compiler builds the table. It counts its steps while it computes a constant, and refuses one
+/// that takes more than two million, unless the lint `long_running_const_eval` is off. A table of
+/// 1,000 names takes some 33,000, and one of about 55,000 names would be the first to need the lint.
 #[derive(Clone)]
 pub struct Names<const N: usize> {
   names: [Name; N],
