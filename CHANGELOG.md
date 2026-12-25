@@ -8,3 +8,8 @@ opens a new, empty `## Unreleased` above it. `ci/changelog.sh` checks this struc
 request, and `release.yml` publishes the released section as the GitHub Release notes.
 
 ## Unreleased
+
+- `Cursor`: a strict reader of RFC 8259 over spans of a text, with `Text`, `Digits`, `Checked`,
+  `Limits`, `Error`, and `Names` and `Word` for the names that a reader expects.
+- `escaped`: the pieces of an escaped text.
+- `is_template`: whether the constant parts of a message balance, for a constant beside them.
