@@ -58,8 +58,8 @@ macro_rules! shims {
     const SHIMS: &[&str] = &[$(stringify!($of_cursor),)* $(stringify!($of_text),)*];
 
     fn call_every_shim(cursor: &Cursor<'_>, text: &str) {
-      $(black_box($of_cursor(&mut black_box(cursor.clone())));)*
-      $(black_box($of_text(black_box(text)));)*
+      $(let _ = black_box($of_cursor(&mut black_box(cursor.clone())));)*
+      $(let _ = black_box($of_text(black_box(text)));)*
     }
   };
 }

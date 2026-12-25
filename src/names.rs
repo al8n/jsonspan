@@ -147,8 +147,7 @@ impl Name {
       at += 8;
     }
     // Behind a name of fewer than eight bytes stand zeros.
-    let last = if length < 8 { 0 } else { length - 8 };
-    mix(hash, self.word(last))
+    mix(hash, self.word(length.saturating_sub(8)))
   }
 }
 

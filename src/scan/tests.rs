@@ -2,8 +2,10 @@ use std::vec::Vec;
 
 use super::*;
 
-/// Each of the three scans beside the test that it makes for one byte.
-const SCANS: [(fn(&[u8], usize) -> usize, fn(u8) -> bool); 3] = [
+/// A scan, and the test that it makes for one byte.
+type Scan = (fn(&[u8], usize) -> usize, fn(u8) -> bool);
+
+const SCANS: [Scan; 3] = [
   (text, |byte| byte < 0x20 || byte == b'"' || byte == b'\\'),
   (digits, |byte| !byte.is_ascii_digit()),
   (blanks, |byte| !b" \t\n\r".contains(&byte)),
@@ -26,7 +28,7 @@ fn every_pair_of_bytes() {
   let step = if cfg!(miri) { 37 } else { 1 };
   for first in (0..=u8::MAX).step_by(step) {
     for second in 0..=u8::MAX {
-      for filler in [b' ', b'0', b'a'] {
+      for filler in *b" 0a" {
         let mut bytes = [filler; 10];
         bytes[3] = first;
         bytes[4] = second;
@@ -39,7 +41,7 @@ fn every_pair_of_bytes() {
 /// The first byte that counts, at every place of runs of up to three words.
 #[test]
 fn every_length() {
-  for filler in [b' ', b'0', b'a'] {
+  for filler in *b" 0a" {
     for length in 0..26 {
       let mut bytes: Vec<u8> = [filler].repeat(length);
       compare(&bytes);

@@ -32,7 +32,7 @@ fn last(text: &str, at: usize) -> usize {
 }
 
 /// Reads the value that stands here as a reader without a schema does.
-fn read<'a>(text: &str, cursor: &mut Cursor<'a>, tokens: &mut Vec<Token>) -> Result<(), Error> {
+fn read(text: &str, cursor: &mut Cursor<'_>, tokens: &mut Vec<Token>) -> Result<(), Error> {
   let mut open = Vec::new();
   loop {
     let start = cursor.at();
