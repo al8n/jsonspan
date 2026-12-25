@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0"
 readme = "README.md"
 keywords = ["json", "parser", "simd", "zero-copy", "no_std"]
 categories = ["parsing", "encoding", "no-std", "no-std::no-alloc"]
-exclude = ["/.github/", "/ci/", "/no-panic-shims/"]
+exclude = ["/.github/", "/ci/", "/no-panic-shims/", "/tests/"]
 
 # The crate itself never needs the standard library. `std` lets `memspan` ask the processor for its
 # vector instructions when the program runs; without it, a build uses what its target promises.
@@ -22,6 +22,9 @@ std = ["memspan/std"]
 
 [dependencies]
 memspan = { version = "0.2.1", default-features = false }
+
+[dev-dependencies]
+serde_json = { version = "1", features = ["arbitrary_precision"] }
 
 [lints.rust]
 rust_2018_idioms = { level = "warn", priority = -1 }
