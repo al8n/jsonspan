@@ -603,6 +603,27 @@ fn behind_a_comma() {
   fails(r#"{"a":1]"#, 6, true);
 }
 
+/// With nothing open, no comma belongs here, no closing bracket, and no name.
+#[test]
+fn with_nothing_open() {
+  // Behind them stands enough for a look at 16 bytes.
+  for text in [", 1", "}", "]", "\"a\":1}", "\"b\":1}"] {
+    let text = format!("{text}{:16}", "");
+    let cursor = Cursor::new(&text, Limits::new());
+    let expected = Err((ErrorKind::UnexpectedByte, 0));
+    let member = run(&mut cursor.clone(), Cursor::next_member);
+    assert_eq!(member.map_err(fault), expected, "{text}");
+    let element = run(&mut cursor.clone(), Cursor::next_element);
+    assert_eq!(element.map_err(fault), expected, "{text}");
+    let found = run(&mut cursor.clone(), |cursor| cursor.find(&NAMES, |_| true));
+    assert_eq!(found.map(drop).map_err(fault), expected.map(drop), "{text}");
+    // To leave what is not open is no error, and does nothing.
+    let mut left = cursor.clone();
+    assert_eq!((left.leave(), left.finish()), (Ok(()), Ok(())));
+    assert_eq!((left.at(), left.depth()), (0, 0));
+  }
+}
+
 /// Between quotes the grammar is the same, and what breaks it is reported at its byte.
 #[test]
 fn quoted_numbers() {
