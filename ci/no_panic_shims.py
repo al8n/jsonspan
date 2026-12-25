@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Link the no-panic shims in release, run them, and find each in the binary.
 
-`ci.yml`'s job `no-panic` runs it once as it is and once with fat LTO, which it asks for through
-`CARGO_PROFILE_RELEASE_LTO`. `--selftest` holds the reading of the symbols against symbols that are
-written by hand, and builds nothing.
+`ci.yml`'s job `no-panic` runs it, with fat LTO and one codegen unit. `--selftest` holds the reading
+of the symbols against symbols that are written by hand, and builds nothing.
 
 A shim in which a panic is left refers to a symbol that nobody defines, so the release build fails to
 LINK, and the error names the shim. A clean link is therefore evidence about every shim that the
