@@ -24,8 +24,11 @@ fn table<const N: usize>(names: &[String; N]) -> Names<N> {
 }
 
 fn check<const N: usize>(salt: usize) {
-  let names = some_names::<N>(salt);
-  let table = table(&names);
+  check_names(&some_names::<N>(salt), salt);
+}
+
+fn check_names<const N: usize>(names: &[String; N], salt: usize) {
+  let table = table(names);
   for (number, name) in names.iter().enumerate() {
     assert_eq!(
       table.table().find(name.as_bytes(), false),
@@ -52,6 +55,26 @@ fn every_name_is_found_and_no_other() {
     check::<100>(salt);
     check::<255>(salt);
   }
+}
+
+/// The empty name is one like any other, wherever it stands. With the hash 0 it could only have the
+/// first slot, and with more than 40 names another one often has it already.
+#[test]
+fn the_empty_name_among_others() {
+  fn check_with_empty<const N: usize>(salt: usize) {
+    for place in [0, N / 2, N - 1] {
+      let mut names = some_names::<N>(salt);
+      names[place].clear();
+      check_names(&names, salt);
+    }
+  }
+
+  for salt in 0..if cfg!(miri) { 1 } else { 40 } {
+    check_with_empty::<41>(salt);
+    check_with_empty::<300>(salt);
+  }
+  // A table can be built by luck.
+  assert_ne!(hash(b""), 0);
 }
 
 /// Built when the program runs, a table is copied over the stack a few times.

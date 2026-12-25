@@ -110,6 +110,7 @@ ROWS = [
      "        self.slots[slot / SLOTS]", "        self.slots[slot / SLOTS]", "two names have one slot"),
     ("names.rs", "    mix(hash, self.word(length.saturating_sub(8)))", "    mix(hash, self.word(0))",
      "the compiler computes another hash"),
+    ("names.rs", "const START: u64 = 1;", "const START: u64 = 0;", "the empty name has one slot for every seed"),
     ("names.rs", "Some(b'/' | b'u')", "Some(b'u')", "a name with an escaped slash is not known"),
     # ── templates
     ("template.rs", "      May::Inside { name } => May::Inside { name },\n      May::Value",

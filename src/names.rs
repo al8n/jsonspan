@@ -140,7 +140,7 @@ impl Name {
   /// The same as [`hash`], for a constant.
   const fn hash(&self) -> u64 {
     let length = self.length();
-    let mut hash = length as u64;
+    let mut hash = length as u64 + START;
     let mut at = 0;
     while at + 8 < length {
       hash = mix(hash, self.word(at));
@@ -151,6 +151,14 @@ impl Name {
   }
 }
 
+/// What a hash begins with, beside the length of the name.
+///
+/// Without it the hash of the empty name would be 0, and [`place`] has one slot for 0, whatever the
+/// seed is. With it that hash is the factor of [`mix`]. No other name of up to eight bytes has the
+/// hash 0 either: `mix` gives 0 for equal numbers alone, and every byte of a name is larger than
+/// its length and one.
+const START: u64 = 1;
+
 /// The two halves of a product of 128 bits, one laid over the other.
 #[inline(always)]
 const fn mix(hash: u64, word: u64) -> u64 {
@@ -160,11 +168,12 @@ const fn mix(hash: u64, word: u64) -> u64 {
   product as u64 ^ (product >> 64) as u64
 }
 
-/// The hash of a name, the same for every table. It takes the length, the words at 0, 8, 16 and so
-/// on, and the last eight bytes. Fewer than eight bytes are one word with zeros above.
+/// The hash of a name, the same for every table. It begins with the length and [`START`], and takes
+/// the words at 0, 8, 16 and so on, and the last eight bytes. Fewer than eight bytes are one word
+/// with zeros above.
 #[inline]
 fn hash(name: &[u8]) -> u64 {
-  let mut hash = name.len() as u64;
+  let mut hash = name.len() as u64 + START;
   let Some(last) = name.last_chunk() else {
     let mut word = [0; 8];
     for (to, from) in word.iter_mut().zip(name) {
@@ -227,8 +236,10 @@ impl Slot {
 /// ```
 ///
 /// The compiler builds the table. It counts its steps while it computes a constant, and refuses one
-/// that takes more than two million, unless the lint `long_running_const_eval` is off. A table of
-/// 1,000 names takes fewer than 40,000. From some 50,000 names on the lint has to be off.
+/// that takes more than two million, unless the lint `long_running_const_eval` is off. The steps
+/// grow with the number of the names and with their length: 1,000 names of 12 bytes take some
+/// 40,000, and 1,000 names of 61 bytes some 105,000. So the lint has to be off from some 50,000
+/// names of 12 bytes on, or from some 19,000 of 61.
 #[derive(Clone)]
 pub struct Names<const N: usize> {
   names: [Name; N],
@@ -240,6 +251,10 @@ pub struct Names<const N: usize> {
 impl<const N: usize> Names<N> {
   /// `None` if a name comes twice, is longer than 61 bytes or holds a byte that JSON has to escape,
   /// or if there are more than 65,535.
+  ///
+  /// It is also `None` if two names have the same hash of 64 bits, or if none of 65,536 seeds gives
+  /// each name a slot of its own. Neither is to be expected: the second happens to one in two
+  /// million tables of 40 names, and to tables of any other size more seldom.
   pub const fn new(names: [&str; N]) -> Option<Self> {
     if N > MOST {
       return None;
