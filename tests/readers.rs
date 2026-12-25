@@ -97,12 +97,13 @@ pub fn read_gauge<'a>(cursor: &mut Cursor<'a>) -> Result<Gauge<'a>, ReadError> {
     }
     more = c.next_member()?;
   }
-  *cursor = c; // only now: an error has moved nothing
-  Ok(Gauge {
+  let gauge = Gauge {
     sensor: need(sensor)?,
     range: need(range)?,
     mean: need(mean)?,
-  })
+  };
+  *cursor = c; // only now: an error has moved nothing
+  Ok(gauge)
 }
 
 /// Fields that a mask selects when the program runs, here the third and the fourth, and the end of
@@ -242,14 +243,6 @@ fn errors_have_their_place_and_move_nothing() {
   ] {
     let mut cursor = Cursor::new(body, Limits::new());
     assert_eq!(read_gauge(&mut cursor).unwrap_err(), error, "{body}");
-    assert_eq!(
-      cursor.at(),
-      if error == ReadError::Missing {
-        body.len()
-      } else {
-        0
-      },
-      "{body}"
-    );
+    assert_eq!((cursor.at(), cursor.depth()), (0, 0), "{body}");
   }
 }
