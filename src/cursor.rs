@@ -207,6 +207,7 @@ impl<'a> Cursor<'a> {
   ///
   /// [`UnexpectedByte`](ErrorKind::UnexpectedByte) at anything else, which with nothing open is
   /// every byte, and at what follows the `,` if it is no name.
+  /// [`UnexpectedEnd`](ErrorKind::UnexpectedEnd) if the text ends here or behind the `,`.
   #[inline]
   pub fn next_member(&mut self) -> Result<bool, Error> {
     self.next(true)
@@ -231,6 +232,7 @@ impl<'a> Cursor<'a> {
   ///
   /// [`UnexpectedByte`](ErrorKind::UnexpectedByte) at anything else, which with nothing open is
   /// every byte, and at a closing bracket behind the `,`.
+  /// [`UnexpectedEnd`](ErrorKind::UnexpectedEnd) if the text ends here or behind the `,`.
   #[inline]
   pub fn next_element(&mut self) -> Result<bool, Error> {
     self.next(false)
@@ -462,9 +464,11 @@ impl<'a> Cursor<'a> {
   ///
   /// Of an array or an object it looks at the quotes, the brackets and the depth, and at nothing
   /// else. **So it accepts faults in there:** a missing comma, an `[` that a `}` closes, a number
-  /// that is none. It proves that every text in it is closed and that as many brackets close as open,
-  /// and if the value is valid, it ends where [`check`](Self::check) ends. A value of another kind is
-  /// read and checked, but for its limit.
+  /// that is none. A backslash takes the next byte with it wherever it stands, so `[\"]` is
+  /// accepted, too, and no text begins in it. It proves that every text that does begin in the
+  /// value is closed and that as many brackets close as open, and if the value is valid, it ends
+  /// where [`check`](Self::check) ends. A value of another kind is read and checked, but for its
+  /// limit.
   ///
   /// Who wants the place asks [`at`](Self::at) before and after.
   ///
