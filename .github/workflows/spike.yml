@@ -1,0 +1,203 @@
+name: Prototype Spike
+
+on:
+  push:
+    branches:
+      - spike/prototype
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  bench-x86:
+    name: bench-x86 (${{ matrix.slot }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Print CPU and cache info
+        run: |
+          lscpu || true
+          grep -m1 "model name" /proc/cpuinfo || true
+          grep -m1 "flags" /proc/cpuinfo || true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and self-test
+        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Build default
+        run: cargo build --manifest-path bench/Cargo.toml --release
+      - name: Verify correctness (default)
+        run: |
+          mkdir -p /tmp/bench-out
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
+      - name: Run Part 1 benchmarks (default)
+        run: >-
+          python3 bench/run.py
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build default
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-x86-${{ matrix.slot }}-default.txt
+          --out /tmp/bench-out/bench-x86-${{ matrix.slot }}-default.json
+      - name: Build native
+        env:
+          RUSTFLAGS: -C target-cpu=native
+        run: cargo build --manifest-path bench/Cargo.toml --release --target-dir bench/target-native
+      - name: Verify correctness (native)
+        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
+      - name: Run Part 1 benchmarks (native)
+        run: >-
+          python3 bench/run.py
+          --bin ./bench/target-native/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build native
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-x86-${{ matrix.slot }}-native.txt
+          --out /tmp/bench-out/bench-x86-${{ matrix.slot }}-native.json
+      - name: Upload raw results
+        uses: actions/upload-artifact@v7
+        with:
+          name: part1-x86-${{ matrix.slot }}
+          path: /tmp/bench-out/
+
+  bench-arm:
+    name: bench-arm (${{ matrix.slot }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Print CPU and cache info
+        run: |
+          lscpu || true
+          grep -m1 "Features" /proc/cpuinfo || true
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and self-test
+        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Build default
+        run: cargo build --manifest-path bench/Cargo.toml --release
+      - name: Verify correctness (default)
+        run: |
+          mkdir -p /tmp/bench-out
+          ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-default.txt
+      - name: Run Part 1 benchmarks (default)
+        run: >-
+          python3 bench/run.py
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build default
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-arm-${{ matrix.slot }}-default.txt
+          --out /tmp/bench-out/bench-arm-${{ matrix.slot }}-default.json
+      - name: Build native
+        env:
+          RUSTFLAGS: -C target-cpu=native
+        run: cargo build --manifest-path bench/Cargo.toml --release --target-dir bench/target-native
+      - name: Verify correctness (native)
+        run: ./bench/target-native/release/jsonspan-bench --check --data /tmp/bench-data | tee /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
+      - name: Run Part 1 benchmarks (native)
+        run: >-
+          python3 bench/run.py
+          --bin ./bench/target-native/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build native
+          --slot ${{ matrix.slot }}
+          --check-log /tmp/bench-out/check-arm-${{ matrix.slot }}-native.txt
+          --out /tmp/bench-out/bench-arm-${{ matrix.slot }}-native.json
+      - name: Upload raw results
+        uses: actions/upload-artifact@v7
+        with:
+          name: part1-arm-${{ matrix.slot }}
+          path: /tmp/bench-out/
+
+  callgrind-x86:
+    name: callgrind-x86
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and self-test
+        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Build default with line tables
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: cargo build --manifest-path bench/Cargo.toml --release
+      - name: Verify correctness (default)
+        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data
+      - name: Collect Callgrind counts (default)
+        run: >-
+          python3 bench/callgrind.py
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build default
+          --out /tmp/bench-out/callgrind-x86-default.json
+      - name: Build x86-64-v3 (AVX2) with line tables
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+          RUSTFLAGS: -C target-cpu=x86-64-v3
+        run: cargo build --manifest-path bench/Cargo.toml --release --target-dir bench/target-v3
+      - name: Verify correctness (x86-64-v3)
+        run: ./bench/target-v3/release/jsonspan-bench --check --data /tmp/bench-data
+      - name: Collect Callgrind counts (x86-64-v3)
+        run: >-
+          python3 bench/callgrind.py
+          --bin ./bench/target-v3/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build x86-64-v3
+          --out /tmp/bench-out/callgrind-x86-v3.json
+      - name: Upload callgrind results
+        uses: actions/upload-artifact@v7
+        with:
+          name: part1-callgrind-x86
+          path: /tmp/bench-out/
+
+  callgrind-arm:
+    name: callgrind-arm
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Valgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
+      - name: Install Rust
+        run: rustup update stable --no-self-update && rustup default stable
+      - name: Generate messages and self-test
+        run: python3 bench/messages.py --out /tmp/bench-data --self-test
+      - name: Build default with line tables
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+        run: cargo build --manifest-path bench/Cargo.toml --release
+      - name: Verify correctness (default)
+        run: ./bench/target/release/jsonspan-bench --check --data /tmp/bench-data
+      - name: Collect Callgrind counts (default)
+        run: >-
+          python3 bench/callgrind.py
+          --bin ./bench/target/release/jsonspan-bench
+          --data /tmp/bench-data
+          --build default
+          --out /tmp/bench-out/callgrind-arm-default.json
+      - name: Upload callgrind results
+        uses: actions/upload-artifact@v7
+        with:
+          name: part1-callgrind-arm
+          path: /tmp/bench-out/
